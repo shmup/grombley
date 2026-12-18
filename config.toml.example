@@ -1,4 +1,8 @@
 bind = "0.0.0.0:3000"
 debug = false
+# Max pixels on an image's longest side, 0 for no limit
+max_dimension = 0
+# Max upload size in MiB, 0 for no limit
+max_upload_mb = 0
 serve_path = "/i/"
 upload_path = "./uploads/"
