@@ -7,7 +7,13 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -316,6 +322,129 @@ func TestExtractDNGPreviewOrientation(t *testing.T) {
 		if _, err := jpeg.Decode(bytes.NewReader(jpg)); err != nil {
 			t.Errorf("%s: result does not decode: %v", tc.name, err)
 		}
+	}
+}
+
+func TestDetectDNG(t *testing.T) {
+	m := newMimeTypeHandler()
+	detect := func(r io.Reader) (string, []byte) {
+		t.Helper()
+		ext, reader, err := m.detectContentType(r)
+		if err != nil {
+			return "", nil
+		}
+		rest, _ := io.ReadAll(reader)
+		return ext, rest
+	}
+
+	for _, order := range byteOrders {
+		d := newTestDNG(t, order)
+		data, ifd0, _ := d.build(t)
+		if ifd0 < 512 {
+			t.Fatalf("IFD0 at %d; the test wants it past the first 512 bytes", ifd0)
+		}
+		ext, rest := detect(bytes.NewReader(data))
+		if ext != ".dng" {
+			t.Errorf("%s DNG: got %q; want .dng", order, ext)
+		}
+		if !bytes.Equal(rest, data) {
+			t.Errorf("%s DNG: reader returned %d of %d bytes", order, len(rest), len(data))
+		}
+
+		d.plainTIFF = true
+		data, _, _ = d.build(t)
+		if ext, _ := detect(bytes.NewReader(data)); ext != "" {
+			t.Errorf("%s plain TIFF: got %q; want unsupported", order, ext)
+		}
+	}
+
+	files := map[string]string{
+		"tests/images/test.jpg":   ".jpg",
+		"tests/images/slimer.png": ".png",
+	}
+	for file, want := range files {
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatalf("failed to open %s: %v", file, err)
+		}
+		ext, _ := detect(f)
+		f.Close()
+		if ext != want {
+			t.Errorf("%s: got %q; want %q", file, ext, want)
+		}
+	}
+	if ext, _ := detect(strings.NewReader("GIF89a\x01\x00\x01\x00\x00\x00\x00")); ext != ".gif" {
+		t.Errorf("gif: got %q; want .gif", ext)
+	}
+}
+
+func uploadBytes(t *testing.T, data []byte) *http.Response {
+	t.Helper()
+
+	oldConfig, oldHashes, oldHandler := config, hashes, mimeTypeHandler
+	t.Cleanup(func() { config, hashes, mimeTypeHandler = oldConfig, oldHashes, oldHandler })
+	config.UploadPath = t.TempDir()
+	config.ServePath = "/i/"
+	hashes = map[string]string{}
+	mimeTypeHandler = *newMimeTypeHandler()
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, _ := mw.CreateFormFile("file", "upload")
+	part.Write(data)
+	mw.Close()
+
+	req := httptest.NewRequest("POST", "/upload", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rr := httptest.NewRecorder()
+	uploadHandler(rr, req)
+	return rr.Result()
+}
+
+func TestUploadDNG(t *testing.T) {
+	for _, order := range byteOrders {
+		d := newTestDNG(t, order)
+		d.orientation = 6
+		data, _, _ := d.build(t)
+
+		resp := uploadBytes(t, data)
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: upload returned %d: %s", order, resp.StatusCode, body)
+		}
+		url := strings.TrimSpace(string(body))
+		if !strings.HasSuffix(url, ".jpg") {
+			t.Fatalf("%s: expected a .jpg URL, got %q", order, url)
+		}
+
+		stored, err := os.ReadFile(filepath.Join(config.UploadPath, filepath.Base(url)))
+		if err != nil {
+			t.Fatalf("%s: failed to read stored file: %v", order, err)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(stored))
+		if err != nil {
+			t.Fatalf("%s: stored file does not decode: %v", order, err)
+		}
+		if b := img.Bounds(); b.Dx() != 64 || b.Dy() != 48 {
+			t.Errorf("%s: stored image is %dx%d; want 64x48", order, b.Dx(), b.Dy())
+		}
+		if o := getImageOrientation(stored); o != 6 {
+			t.Errorf("%s: stored orientation is %d; want 6", order, o)
+		}
+	}
+}
+
+func TestUploadDNGWithoutPreview(t *testing.T) {
+	d := newTestDNG(t, binary.LittleEndian)
+	data, ifd0, _ := d.build(t)
+	patchEntry(t, data, binary.LittleEndian, ifd0, tagCompression, 1)
+
+	resp := uploadBytes(t, data)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("upload returned %d; want 400", resp.StatusCode)
+	}
+	if files, _ := os.ReadDir(config.UploadPath); len(files) != 0 {
+		t.Errorf("%d files stored; want none", len(files))
 	}
 }
 
