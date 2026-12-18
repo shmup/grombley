@@ -15,10 +15,12 @@ import (
 var version = "dev"
 
 type Config struct {
-	Bind       string `toml:"bind"`
-	Debug      bool   `toml:"debug"`
-	ServePath  string `toml:"serve_path"`
-	UploadPath string `toml:"upload_path"`
+	Bind         string `toml:"bind"`
+	Debug        bool   `toml:"debug"`
+	MaxDimension int    `toml:"max_dimension"`
+	MaxUploadMB  int    `toml:"max_upload_mb"`
+	ServePath    string `toml:"serve_path"`
+	UploadPath   string `toml:"upload_path"`
 }
 
 var config Config

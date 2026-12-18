@@ -40,6 +40,10 @@ func TestConfig(t *testing.T) {
 		if config.Debug {
 			t.Errorf("Expected default debug to be false, but got true")
 		}
+
+		if config.MaxUploadMB != 0 || config.MaxDimension != 0 {
+			t.Errorf("Expected default limits to be 0, but got max_upload_mb=%d max_dimension=%d", config.MaxUploadMB, config.MaxDimension)
+		}
 	})
 
 	t.Run("load full config from file", func(t *testing.T) {
@@ -150,6 +154,68 @@ debug = false
 
 		if config.Debug {
 			t.Errorf("Expected debug to be false, but got true")
+		}
+	})
+
+	t.Run("load upload limits from config file", func(t *testing.T) {
+		tempFile, err := os.CreateTemp("", "config-limits-*.toml")
+		if err != nil {
+			t.Fatalf("Error creating temporary file: %v", err)
+		}
+		defer os.Remove(tempFile.Name())
+
+		configContent := `
+max_upload_mb = 25
+max_dimension = 4096
+`
+		if _, err := tempFile.Write([]byte(configContent)); err != nil {
+			t.Fatalf("Error writing to temporary file: %v", err)
+		}
+
+		config := loadConfig(tempFile.Name())
+
+		if config.MaxUploadMB != 25 {
+			t.Errorf("Expected max_upload_mb to be 25, but got %d", config.MaxUploadMB)
+		}
+
+		if config.MaxDimension != 4096 {
+			t.Errorf("Expected max_dimension to be 4096, but got %d", config.MaxDimension)
+		}
+	})
+
+	t.Run("cli limit flags override config file", func(t *testing.T) {
+		oldArgs := os.Args
+		defer func() { os.Args = oldArgs }()
+		tempFile, err := os.CreateTemp("", "config-limits-override-*.toml")
+		if err != nil {
+			t.Fatalf("Error creating temporary file: %v", err)
+		}
+		defer os.Remove(tempFile.Name())
+
+		configContent := `
+max_upload_mb = 25
+max_dimension = 4096
+`
+		if _, err := tempFile.Write([]byte(configContent)); err != nil {
+			t.Fatalf("Error writing to temporary file: %v", err)
+		}
+
+		flag.CommandLine = flag.NewFlagSet(os.Args[0], flag.ExitOnError)
+		os.Args = []string{"cmd",
+			"--config", tempFile.Name(),
+			"--max-upload-mb", "5",
+			"--max-dimension", "0",
+		}
+
+		config := GenerateConfig()
+
+		if config.MaxUploadMB != 5 {
+			t.Errorf("Expected max_upload_mb from CLI flag to be 5, but got %d", config.MaxUploadMB)
+		}
+
+		// An explicit 0 on the command line disables the limit from the config file
+		if config.MaxDimension != 0 {
+			t.Errorf("Expected max_dimension from CLI flag to be 0, but got %d", config.MaxDimension)
 		}
 	})
 
