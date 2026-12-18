@@ -62,6 +62,20 @@ func isDNG(header []byte) bool {
 	return ok
 }
 
+// detectDNG reads further into a TIFF upload and accepts it only if it is a
+// DNG.
+func detectDNG(header []byte, file io.Reader) (string, io.Reader, error) {
+	rest, err := io.ReadAll(io.LimitReader(file, dngSniffLen-int64(len(header))))
+	if err != nil {
+		return "", nil, err
+	}
+	header = append(header, rest...)
+	if !isDNG(header) {
+		return "", nil, errors.New("unsupported type: image/tiff")
+	}
+	return ".dng", io.MultiReader(bytes.NewReader(header), file), nil
+}
+
 func newTIFF(data []byte) (*tiffFile, error) {
 	if len(data) < 8 {
 		return nil, errors.New("not a TIFF file")
