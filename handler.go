@@ -29,7 +29,10 @@ func livezHandler(w http.ResponseWriter, req *http.Request) {
 	fmt.Fprintf(w, "Server is running on http://%s\n", config.Bind)
 	fmt.Fprintf(w, "Serving images at %s\n", config.ServePath)
 	fmt.Fprintf(w, "Upload path is %s\n", config.UploadPath)
-	fmt.Fprintf(w, "%d image hashes in memory\n", len(hashes))
+	hashesMutex.RLock()
+	hashCount := len(hashes)
+	hashesMutex.RUnlock()
+	fmt.Fprintf(w, "%d image hashes in memory\n", hashCount)
 }
 
 func readyzHandler(w http.ResponseWriter, req *http.Request) {
@@ -51,6 +54,11 @@ func serveImageHandler(w http.ResponseWriter, r *http.Request) {
 	// Open the image file.
 	imageFile, err := os.Open(imagePath)
 	if err != nil {
+		// File doesn't exist - remove any stale hash entries
+		if config.Debug {
+			fmt.Printf("File %s not found, removing stale hash entries\n", imageName)
+		}
+		removeHashForFile(imageName)
 		notfoundHandler(w)
 		return
 	}
