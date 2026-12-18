@@ -2,7 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"math/rand"
 	"net/http"
@@ -10,7 +15,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/image/draw"
 )
+
+var errImageTooLarge = errors.New("image dimensions over limit")
 
 type MimeTypeHandler struct {
 	mimeToExt map[string]string
@@ -123,6 +132,10 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 	filepath := filepath.Join(config.UploadPath, genfilename)
 
 	if err := processAndSaveImage(filepath, fileReader, ext); err != nil {
+		if errors.Is(err, errImageTooLarge) {
+			http.Error(w, "Image dimensions too large", http.StatusRequestEntityTooLarge)
+			return err
+		}
 		http.Error(w, "Error processing file", http.StatusInternalServerError)
 		return err
 	}
@@ -163,6 +176,18 @@ func createAndCopyFile(filename string, src io.Reader) error {
 }
 
 func processAndSaveImage(filepath string, src io.Reader, ext string) error {
+	if config.MaxDimension > 0 {
+		data, err := io.ReadAll(src)
+		if err != nil {
+			return fmt.Errorf("error reading image: %w", err)
+		}
+		data, err = fitToMaxDimension(data, ext, config.MaxDimension)
+		if err != nil {
+			return err
+		}
+		src = bytes.NewReader(data)
+	}
+
 	// For GIF files, just save as-is (animated GIFs shouldn't be re-encoded)
 	if ext == ".gif" {
 		return createAndCopyFile(filepath, src)
@@ -176,6 +201,55 @@ func processAndSaveImage(filepath string, src io.Reader, ext string) error {
 
 	// Write the processed image
 	return createAndCopyFile(filepath, bytes.NewReader(data))
+}
+
+// fitToMaxDimension downscales a JPEG or PNG whose longest side is over
+// maxDim and returns data unchanged otherwise. GIFs over the limit are
+// rejected because resizing would drop their animation.
+func fitToMaxDimension(data []byte, ext string, maxDim int) ([]byte, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("error reading image dimensions: %w", err)
+	}
+
+	longest := max(cfg.Width, cfg.Height)
+	if longest <= maxDim {
+		return data, nil
+	}
+	if ext == ".gif" {
+		if config.Debug {
+			fmt.Printf("GIF rejected: %dx%d over max dimension %d\n", cfg.Width, cfg.Height, maxDim)
+		}
+		return nil, errImageTooLarge
+	}
+
+	// Decoding drops EXIF, so carry the orientation over to the new image
+	orientation := getImageOrientation(data)
+
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("error decoding image: %w", err)
+	}
+
+	newW := max(1, (cfg.Width*maxDim+longest/2)/longest)
+	newH := max(1, (cfg.Height*maxDim+longest/2)/longest)
+	if config.Debug {
+		fmt.Printf("Resizing %dx%d to %dx%d\n", cfg.Width, cfg.Height, newW, newH)
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
+
+	var buf bytes.Buffer
+	if format == "png" {
+		err = png.Encode(&buf, dst)
+	} else {
+		err = jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 90})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error encoding resized image: %w", err)
+	}
+
+	return addOrientationTag(buf.Bytes(), orientation)
 }
 
 // validateImageName checks for path traversal, empty names, and allowed extensions
