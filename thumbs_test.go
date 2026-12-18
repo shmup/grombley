@@ -87,3 +87,19 @@ func TestShrinkImage(t *testing.T) {
 		t.Errorf("failed to encode shrunk image: %v", err)
 	}
 }
+
+func TestServeThumbnailVideo(t *testing.T) {
+	config.UploadPath = "uploads"
+	mimeTypeHandler = *newMimeTypeHandler()
+
+	for _, name := range []string{"clip.mp4", "clip.webm", "clip.mov"} {
+		req := httptest.NewRequest("GET", "/t/"+name, nil)
+		rr := httptest.NewRecorder()
+
+		serveThumbnailImageHandler(rr, req)
+
+		if rr.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("%s: expected status 415, got %d", name, rr.Code)
+		}
+	}
+}

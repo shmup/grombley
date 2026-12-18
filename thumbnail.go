@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Serve thumbnail (1/4 size)
@@ -16,6 +17,10 @@ func serveThumbnailImageHandler(w http.ResponseWriter, r *http.Request) {
 	imageName := filepath.Base(r.URL.Path)
 	if err := validateImageName(imageName, config.UploadPath); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if strings.HasPrefix(mimeTypeHandler.getContentType(imageName), "video/") {
+		http.Error(w, "Thumbnails aren't available for videos", http.StatusUnsupportedMediaType)
 		return
 	}
 	imagePath := filepath.Join(config.UploadPath, imageName)
