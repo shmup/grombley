@@ -102,9 +102,7 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseMultipartForm(10 << 20); err != nil { // 10 MB max in-memory size
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
-			if config.Debug {
-				fmt.Printf("Upload rejected: body over %d bytes\n", maxBytesErr.Limit)
-			}
+			fmt.Printf("Upload rejected: body over %d bytes\n", maxBytesErr.Limit)
 			uploadTooLarge(w)
 			return
 		}
@@ -129,6 +127,7 @@ func urlUploadHandler(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := http.Get(urlString)
 	if err != nil {
+		fmt.Printf("URL upload rejected: fetching %s failed: %v\n", urlString, err)
 		return
 	}
 	defer resp.Body.Close()
@@ -136,9 +135,7 @@ func urlUploadHandler(w http.ResponseWriter, r *http.Request) {
 	var body io.Reader = resp.Body
 	if limit := maxUploadBytes(); limit > 0 {
 		if resp.ContentLength > limit {
-			if config.Debug {
-				fmt.Printf("URL upload rejected: Content-Length %d over %d bytes\n", resp.ContentLength, limit)
-			}
+			fmt.Printf("URL upload rejected: Content-Length %d over %d bytes\n", resp.ContentLength, limit)
 			uploadTooLarge(w)
 			return
 		}
@@ -146,13 +143,12 @@ func urlUploadHandler(w http.ResponseWriter, r *http.Request) {
 		// Content-Length can be missing or wrong, so count what actually arrives
 		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		if err != nil {
+			fmt.Printf("URL upload rejected: downloading %s failed: %v\n", urlString, err)
 			http.Error(w, "Error downloading the file", http.StatusBadGateway)
 			return
 		}
 		if int64(len(data)) > limit {
-			if config.Debug {
-				fmt.Printf("URL upload rejected: body over %d bytes\n", limit)
-			}
+			fmt.Printf("URL upload rejected: body over %d bytes\n", limit)
 			uploadTooLarge(w)
 			return
 		}
