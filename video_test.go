@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -216,4 +217,33 @@ func FuzzStripVideoMetadata(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		stripVideoMetadata(data)
 	})
+}
+
+func TestDetectContentTypeVideo(t *testing.T) {
+	mp4, err := os.ReadFile("tests/videos/location.mp4")
+	if err != nil {
+		t.Fatalf("failed to read fixture: %v", err)
+	}
+	mov, err := os.ReadFile("tests/videos/location.mov")
+	if err != nil {
+		t.Fatalf("failed to read fixture: %v", err)
+	}
+	webm := []byte("\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\xf2\x81\x04\x42\xf3\x81\x08\x42\x82\x84webm")
+
+	testCases := map[string][]byte{".mp4": mp4, ".mov": mov, ".webm": webm}
+	for want, data := range testCases {
+		t.Run(want, func(t *testing.T) {
+			ext, reader, err := newMimeTypeHandler().detectContentType(bytes.NewReader(data))
+			if err != nil {
+				t.Fatalf("detectContentType failed: %v", err)
+			}
+			if ext != want {
+				t.Errorf("expected %s, got %s", want, ext)
+			}
+			got, _ := io.ReadAll(reader)
+			if !bytes.Equal(got, data) {
+				t.Error("returned reader doesn't yield the original data")
+			}
+		})
+	}
 }

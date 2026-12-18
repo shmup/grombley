@@ -27,9 +27,12 @@ type MimeTypeHandler struct {
 }
 
 var supportedMimeTypes = map[string]string{
-	"image/jpeg": "jpg",
-	"image/png":  "png",
-	"image/gif":  "gif",
+	"image/jpeg":      "jpg",
+	"image/png":       "png",
+	"image/gif":       "gif",
+	"video/mp4":       "mp4",
+	"video/webm":      "webm",
+	"video/quicktime": "mov",
 }
 
 func newMimeTypeHandler() *MimeTypeHandler {
@@ -61,6 +64,10 @@ func (m *MimeTypeHandler) detectContentType(file io.Reader) (string, io.Reader, 
 	}
 
 	contentType := http.DetectContentType(buffer[:n])
+	// http.DetectContentType doesn't recognize QuickTime's "qt  " ftyp brand.
+	if contentType == "application/octet-stream" && n >= 12 && string(buffer[4:12]) == "ftypqt  " {
+		contentType = "video/quicktime"
+	}
 	combinedReader := io.MultiReader(bytes.NewReader(buffer[:n]), file)
 
 	if isHEIC(buffer[:n]) {
@@ -223,8 +230,20 @@ func processAndSaveImage(filepath string, src io.Reader, ext string) error {
 	}
 
 	// For GIF files, just save as-is (animated GIFs shouldn't be re-encoded)
-	if ext == ".gif" {
+	// WebM metadata isn't stripped.
+	if ext == ".gif" || ext == ".webm" {
 		return createAndCopyFile(filepath, src)
+	}
+
+	if ext == ".mp4" || ext == ".mov" {
+		data, err := io.ReadAll(src)
+		if err != nil {
+			return fmt.Errorf("error reading video: %w", err)
+		}
+		if err := stripVideoMetadata(data); err != nil {
+			return fmt.Errorf("error processing video: %w", err)
+		}
+		return createAndCopyFile(filepath, bytes.NewReader(data))
 	}
 
 	// Strip EXIF and metadata:
@@ -305,7 +324,7 @@ func validateImageName(imageName string, uploadPath string) error {
 
 	ext := strings.ToLower(filepath.Ext(imageName))
 	switch ext {
-	case ".jpg", ".jpeg", ".png", ".gif":
+	case ".jpg", ".jpeg", ".png", ".gif", ".mp4", ".webm", ".mov":
 		return nil
 	default:
 		return fmt.Errorf("unsupported file type")
