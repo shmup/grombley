@@ -88,3 +88,70 @@ func TestThumbnailOrientationPreserved(t *testing.T) {
 		t.Logf("Thumbnail orientation preserved: %d", thumbnailOrientation)
 	}
 }
+
+// jpegSegment encodes a marker segment with its length prefix
+func jpegSegment(marker byte, payload string) []byte {
+	n := len(payload) + 2
+	return append([]byte{0xFF, marker, byte(n >> 8), byte(n)}, payload...)
+}
+
+func TestStripJpegMetadataSegments(t *testing.T) {
+	data, err := os.ReadFile("tests/images/test.jpg")
+	if err != nil {
+		t.Fatalf("failed to read test image: %v", err)
+	}
+
+	leaks := []string{
+		"http://ns.adobe.com/xap/1.0/\x00<x:xmpmeta><exif:GPSLatitude>XMPLEAK</exif:GPSLatitude></x:xmpmeta>",
+		"http://ns.adobe.com/xmp/extension/\x00EXTLEAK",
+		"Photoshop 3.0\x008BIMIPTCLEAK",
+		"JFXX\x00\x10THUMBLEAK",
+	}
+	markers := []byte{0xE1, 0xE1, 0xED, 0xE0}
+	var injected []byte
+	for i, payload := range leaks {
+		injected = append(injected, jpegSegment(markers[i], payload)...)
+	}
+	injected = append(injected, jpegSegment(0xFE, "COMMENTLEAK")...)
+	injected = append(injected, jpegSegment(0xE2, "ICC_PROFILE\x00\x01\x01KEEPICC")...)
+
+	withMetadata := append(append(append([]byte{}, data[:2]...), injected...), data[2:]...)
+
+	processed, err := stripExifButKeepOrientation(withMetadata)
+	if err != nil {
+		t.Fatalf("Error processing image: %v", err)
+	}
+
+	for _, leak := range []string{"XMPLEAK", "EXTLEAK", "IPTCLEAK", "THUMBLEAK", "COMMENTLEAK"} {
+		if bytes.Contains(processed, []byte(leak)) {
+			t.Errorf("%s survived stripping", leak)
+		}
+	}
+	if !bytes.Contains(processed, []byte("KEEPICC")) {
+		t.Error("ICC profile was removed")
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(processed)); err != nil {
+		t.Errorf("processed image does not decode: %v", err)
+	}
+}
+
+func TestReencodeImageFailsClosed(t *testing.T) {
+	if _, err := reencodeImage([]byte("\xFF\xD8not a jpeg GPSLEAK")); err == nil {
+		t.Error("expected an error for undecodable data")
+	}
+
+	data, err := os.ReadFile("tests/images/test.jpg")
+	if err != nil {
+		t.Fatalf("failed to read test image: %v", err)
+	}
+	withXmp := append(append(append([]byte{}, data[:2]...),
+		jpegSegment(0xE1, "http://ns.adobe.com/xap/1.0/\x00XMPLEAK")...), data[2:]...)
+
+	processed, err := reencodeImage(withXmp)
+	if err != nil {
+		t.Fatalf("Error re-encoding image: %v", err)
+	}
+	if bytes.Contains(processed, []byte("XMPLEAK")) || bytes.Contains(processed, []byte("Exif\x00")) {
+		t.Error("re-encoded image still has metadata")
+	}
+}
