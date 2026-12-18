@@ -139,6 +139,7 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 	}
 	ext, fileReader, err := mimeTypeHandler.detectContentType(bytes.NewReader(fileData))
 	if err != nil {
+		fmt.Printf("Upload rejected: %v\n", err)
 		http.Error(w, "Unsupported file type", http.StatusBadRequest)
 		return err
 	}
@@ -147,9 +148,7 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 	if ext == ".heic" {
 		fileReader, err = convertHEICToJPEG(fileReader)
 		if err != nil {
-			if config.Debug {
-				fmt.Printf("HEIC conversion failed: %v\n", err)
-			}
+			fmt.Printf("Upload rejected: HEIC conversion failed: %v\n", err)
 			http.Error(w, "Error converting HEIC file", http.StatusBadRequest)
 			return err
 		}
@@ -160,9 +159,7 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 	if ext == ".dng" {
 		fileReader, err = extractDNGPreview(fileReader)
 		if err != nil {
-			if config.Debug {
-				fmt.Printf("DNG preview extraction failed: %v\n", err)
-			}
+			fmt.Printf("Upload rejected: DNG preview extraction failed: %v\n", err)
 			http.Error(w, "Error reading DNG file", http.StatusBadRequest)
 			return err
 		}
@@ -173,6 +170,7 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 	filepath := filepath.Join(config.UploadPath, genfilename)
 
 	if err := processAndSaveImage(filepath, fileReader, ext); err != nil {
+		fmt.Printf("Upload rejected: %v\n", err)
 		if errors.Is(err, errImageTooLarge) {
 			http.Error(w, "Image dimensions too large", http.StatusRequestEntityTooLarge)
 			return err
