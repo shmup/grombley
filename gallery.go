@@ -56,6 +56,10 @@ func (m *MimeTypeHandler) detectContentType(file io.Reader) (string, io.Reader, 
 		return "", nil, err
 	}
 
+	if isTIFF(buffer[:n]) {
+		return detectDNG(buffer[:n], file)
+	}
+
 	contentType := http.DetectContentType(buffer[:n])
 	combinedReader := io.MultiReader(bytes.NewReader(buffer[:n]), file)
 
@@ -140,6 +144,19 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 				fmt.Printf("HEIC conversion failed: %v\n", err)
 			}
 			http.Error(w, "Error converting HEIC file", http.StatusBadRequest)
+			return err
+		}
+		ext = ".jpg"
+	}
+
+	// Only the embedded JPEG preview is kept; the raw data isn't decoded
+	if ext == ".dng" {
+		fileReader, err = extractDNGPreview(fileReader)
+		if err != nil {
+			if config.Debug {
+				fmt.Printf("DNG preview extraction failed: %v\n", err)
+			}
+			http.Error(w, "Error reading DNG file", http.StatusBadRequest)
 			return err
 		}
 		ext = ".jpg"
