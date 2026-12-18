@@ -17,12 +17,18 @@ func buildHashDict(imageDir string) (map[string]string, error) {
 			return nil
 		}
 		if err != nil {
-			return err
+			if path == imageDir {
+				return err
+			}
+			// One unreadable or vanished file should not discard the whole scan.
+			fmt.Printf("Skipping %s while building hash dict: %v\n", path, err)
+			return nil
 		}
 		if !info.IsDir() {
 			file, err := os.Open(path)
 			if err != nil {
-				return err
+				fmt.Printf("Skipping %s while building hash dict: %v\n", path, err)
+				return nil
 			}
 			defer file.Close()
 

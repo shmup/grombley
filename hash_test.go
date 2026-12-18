@@ -59,6 +59,29 @@ func TestLoadHashesMissingDir(t *testing.T) {
 	}
 }
 
+func TestBuildHashDictSkipsUnreadableFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "good.jpg"), []byte("good"), 0644); err != nil {
+		t.Fatalf("failed to write file: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "locked.jpg"), []byte("locked"), 0000); err != nil {
+		t.Fatalf("failed to write file: %v", err)
+	}
+	if f, err := os.Open(filepath.Join(dir, "locked.jpg")); err == nil {
+		f.Close()
+		t.Skip("file permissions are not enforced for this user")
+	}
+
+	built, err := buildHashDict(dir)
+	if err != nil {
+		t.Fatalf("expected scan to continue past unreadable file, got %v", err)
+	}
+	goodHash, _ := computeFileHash(bytes.NewReader([]byte("good")))
+	if got := built[goodHash]; got != "good.jpg" {
+		t.Errorf("expected readable file to be hashed, got %q", got)
+	}
+}
+
 func TestRemoveHash(t *testing.T) {
 	oldHashes := hashes
 	hashes = map[string]string{"abc123": "foo.jpg", "def456": "bar.jpg"}
