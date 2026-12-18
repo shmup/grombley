@@ -59,6 +59,10 @@ func (m *MimeTypeHandler) detectContentType(file io.Reader) (string, io.Reader, 
 	contentType := http.DetectContentType(buffer[:n])
 	combinedReader := io.MultiReader(bytes.NewReader(buffer[:n]), file)
 
+	if isHEIC(buffer[:n]) {
+		return ".heic", combinedReader, nil
+	}
+
 	ext, ok := m.mimeToExt[contentType]
 	if !ok {
 		return "", nil, fmt.Errorf("unsupported type: %s", contentType)
@@ -126,6 +130,19 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 	if err != nil {
 		http.Error(w, "Unsupported file type", http.StatusBadRequest)
 		return err
+	}
+
+	// Browsers other than Safari can't show HEIC, so only the JPEG is stored
+	if ext == ".heic" {
+		fileReader, err = convertHEICToJPEG(fileReader)
+		if err != nil {
+			if config.Debug {
+				fmt.Printf("HEIC conversion failed: %v\n", err)
+			}
+			http.Error(w, "Error converting HEIC file", http.StatusBadRequest)
+			return err
+		}
+		ext = ".jpg"
 	}
 
 	genfilename := randfilename(6, ext)
