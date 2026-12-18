@@ -70,12 +70,14 @@ func serveImageHandler(w http.ResponseWriter, r *http.Request) {
 	contentType := mimeTypeHandler.getContentType(imageName)
 	w.Header().Set("Content-Type", contentType)
 
-	// Copy the file data to the response writer.
-	_, err = io.Copy(w, imageFile)
+	info, err := imageFile.Stat()
 	if err != nil {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
+
+	// ServeContent handles Range requests, which Safari needs to play video.
+	http.ServeContent(w, r, imageName, info.ModTime(), imageFile)
 }
 
 // maxUploadBytes returns the upload size limit in bytes, or 0 for no limit
