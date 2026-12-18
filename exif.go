@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 
 	exif "github.com/dsoprea/go-exif/v3"
@@ -84,50 +87,85 @@ func stripExifButKeepOrientation(data []byte) ([]byte, error) {
 func stripExifFromJpeg(data []byte) ([]byte, error) {
 	segments, err := parseJPEG(data)
 	if err != nil {
-		return data, nil
+		return reencodeImage(data)
 	}
 
 	// Get the orientation value before we strip EXIF
 	orientation := getImageOrientation(data)
 
-	// Drop all existing EXIF data
-	_, err = segments.DropExif()
-	if err != nil {
-		return data, nil
-	}
+	segments = dropJpegMetadata(segments)
 
 	// Create new minimal EXIF with just orientation
 	rootIb, err := buildOrientationExif(orientation)
-	if err != nil {
-		// If we can't create EXIF, just return without EXIF
-		var b bytes.Buffer
-		segments.Write(&b)
-		return b.Bytes(), nil
-	}
-
-	// Set the new minimal EXIF
-	err = segments.SetExif(rootIb)
-	if err != nil {
-		// If we can't set EXIF, just return without EXIF
-		var b bytes.Buffer
-		segments.Write(&b)
-		return b.Bytes(), nil
+	if err == nil {
+		// Without the orientation tag the image is still clean, just unrotated
+		_ = segments.SetExif(rootIb)
 	}
 
 	// Write the modified JPEG
 	var b bytes.Buffer
 	err = segments.Write(&b)
 	if err != nil {
-		return data, fmt.Errorf("failed to write modified JPEG: %w", err)
+		return nil, fmt.Errorf("failed to write modified JPEG: %w", err)
 	}
 
+	return b.Bytes(), nil
+}
+
+// dropJpegMetadata keeps only the segments a decoder needs. EXIF, XMP,
+// extended XMP, IPTC, MPF, comments and vendor blocks can all carry location
+// or device details, so everything not known to be safe is removed.
+func dropJpegMetadata(segments *jpegstructure.SegmentList) *jpegstructure.SegmentList {
+	kept := make([]*jpegstructure.Segment, 0, len(segments.Segments()))
+	for _, s := range segments.Segments() {
+		switch {
+		case s.MarkerId == jpegstructure.MARKER_APP0:
+			// JFXX extensions embed a thumbnail that may predate edits
+			if !bytes.HasPrefix(s.Data, []byte("JFIF\x00")) {
+				continue
+			}
+		case s.MarkerId == jpegstructure.MARKER_APP2:
+			if !bytes.HasPrefix(s.Data, []byte("ICC_PROFILE\x00")) {
+				continue
+			}
+		case s.MarkerId == jpegstructure.MARKER_APP14:
+			// The Adobe segment tells decoders how to convert colors
+			if !bytes.HasPrefix(s.Data, []byte("Adobe")) {
+				continue
+			}
+		case s.MarkerId >= jpegstructure.MARKER_APP0 && s.MarkerId <= jpegstructure.MARKER_APP15,
+			s.MarkerId == jpegstructure.MARKER_COM:
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return jpegstructure.NewSegmentList(kept)
+}
+
+// reencodeImage decodes and re-encodes an image the metadata parsers can't
+// handle, which drops all metadata at the cost of a lossy re-encode for JPEGs.
+func reencodeImage(data []byte) ([]byte, error) {
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode image for metadata removal: %w", err)
+	}
+
+	var b bytes.Buffer
+	if format == "png" {
+		err = png.Encode(&b, img)
+	} else {
+		err = jpeg.Encode(&b, img, &jpeg.Options{Quality: 90})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to re-encode image: %w", err)
+	}
 	return b.Bytes(), nil
 }
 
 func stripExifFromPng(data []byte) ([]byte, error) {
 	chunks, err := parsePNG(data)
 	if err != nil {
-		return data, nil
+		return reencodeImage(data)
 	}
 
 	// Get the orientation value and check if EXIF was present
