@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -65,6 +66,10 @@ func main() {
 		}
 		defer file.Close()
 
+		// Without this, SVGs go out as text/plain and browsers won't render them in <img>
+		if contentType := mime.TypeByExtension(path.Ext(filePath)); contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
 		io.Copy(w, file)
 	})
 
