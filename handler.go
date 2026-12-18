@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -76,9 +78,35 @@ func serveImageHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// maxUploadBytes returns the upload size limit in bytes, or 0 for no limit
+func maxUploadBytes() int64 {
+	if config.MaxUploadMB <= 0 {
+		return 0
+	}
+	return int64(config.MaxUploadMB) << 20
+}
+
+func uploadTooLarge(w http.ResponseWriter) {
+	http.Error(w, "File too large", http.StatusRequestEntityTooLarge)
+}
+
 func uploadHandler(w http.ResponseWriter, r *http.Request) {
+	// The limit covers the whole request body, including multipart framing
+	if limit := maxUploadBytes(); limit > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
+
 	// Parse the multipart form data with a specified max memory limit (in bytes)
-	r.ParseMultipartForm(10 << 20) // 10 MB max in-memory size
+	if err := r.ParseMultipartForm(10 << 20); err != nil { // 10 MB max in-memory size
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			if config.Debug {
+				fmt.Printf("Upload rejected: body over %d bytes\n", maxBytesErr.Limit)
+			}
+			uploadTooLarge(w)
+			return
+		}
+	}
 
 	// Get the uploaded file
 	file, _, err := r.FormFile("file") // "file" should match the name attribute in your HTML form
@@ -103,7 +131,33 @@ func urlUploadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	writeFileAndReturnURL(w, r, resp.Body)
+	var body io.Reader = resp.Body
+	if limit := maxUploadBytes(); limit > 0 {
+		if resp.ContentLength > limit {
+			if config.Debug {
+				fmt.Printf("URL upload rejected: Content-Length %d over %d bytes\n", resp.ContentLength, limit)
+			}
+			uploadTooLarge(w)
+			return
+		}
+
+		// Content-Length can be missing or wrong, so count what actually arrives
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil {
+			http.Error(w, "Error downloading the file", http.StatusBadGateway)
+			return
+		}
+		if int64(len(data)) > limit {
+			if config.Debug {
+				fmt.Printf("URL upload rejected: body over %d bytes\n", limit)
+			}
+			uploadTooLarge(w)
+			return
+		}
+		body = bytes.NewReader(data)
+	}
+
+	writeFileAndReturnURL(w, r, body)
 }
 
 func constructFileURL(r *http.Request, filename string) string {
