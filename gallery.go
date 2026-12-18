@@ -139,7 +139,7 @@ func writeFileAndReturnURL(w http.ResponseWriter, r *http.Request, file io.Reade
 	}
 	ext, fileReader, err := mimeTypeHandler.detectContentType(bytes.NewReader(fileData))
 	if err != nil {
-		fmt.Printf("Upload rejected: %v\n", err)
+		fmt.Printf("Upload rejected: %v, starts with %q\n", err, fileData[:min(len(fileData), 16)])
 		http.Error(w, "Unsupported file type", http.StatusBadRequest)
 		return err
 	}
