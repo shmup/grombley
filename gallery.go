@@ -217,7 +217,7 @@ func createAndCopyFile(filename string, src io.Reader) error {
 }
 
 func processAndSaveImage(filepath string, src io.Reader, ext string) error {
-	if config.MaxDimension > 0 {
+	if config.MaxDimension > 0 && (ext == ".jpg" || ext == ".png" || ext == ".gif") {
 		data, err := io.ReadAll(src)
 		if err != nil {
 			return fmt.Errorf("error reading image: %w", err)

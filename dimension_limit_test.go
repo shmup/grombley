@@ -112,3 +112,17 @@ func TestMaxDimensionRejectsLargeGIF(t *testing.T) {
 	}
 	assertNoUploads(t, uploadDir)
 }
+
+func TestMaxDimensionSkipsVideo(t *testing.T) {
+	uploadDir := useUploadTestConfig(t, 0, 100)
+
+	data, err := os.ReadFile("tests/videos/location.mp4")
+	if err != nil {
+		t.Fatalf("failed to read fixture: %v", err)
+	}
+
+	stored := uploadAndReadStored(t, uploadDir, data)
+	if len(stored) != len(data) {
+		t.Errorf("expected %d bytes stored, got %d", len(data), len(stored))
+	}
+}
