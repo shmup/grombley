@@ -50,6 +50,7 @@ func main() {
 	// Create a new HTTP router
 	http.HandleFunc("/livez", livezHandler)
 	http.HandleFunc("/readyz", readyzHandler)
+	http.HandleFunc("/g/", galleryPageHandler)
 	http.HandleFunc("/t/", serveThumbnailImageHandler)
 	http.HandleFunc("/upload", uploadHandler)
 	http.HandleFunc("/url", urlUploadHandler)

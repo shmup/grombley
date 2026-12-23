@@ -19,7 +19,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   fileInputField.addEventListener("change", (e) => {
-    handleFileUpload(fileInputField.files[0]);
+    handleFiles(Array.from(fileInputField.files));
   });
 
   dropArea.addEventListener("dragover", (e) => {
@@ -35,8 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     dropArea.classList.remove("drag-over");
 
-    const file = e.dataTransfer.files[0];
-    handleFileUpload(file);
+    handleFiles(Array.from(e.dataTransfer.files));
   });
 
   document.addEventListener("paste", (event) => {
@@ -86,16 +85,58 @@ document.addEventListener("DOMContentLoaded", () => {
     ready();
   }
 
-  function handleFileUpload(file) {
+  function uploadOptions(file) {
     const formData = new FormData();
     formData.append("file", file);
-    fetchRequest("/upload", {
+    return {
       method: "POST",
       headers: {
         Accept: "application/json",
       },
       body: formData,
-    });
+    };
+  }
+
+  function handleFileUpload(file) {
+    fetchRequest("/upload", uploadOptions(file));
+  }
+
+  function handleFiles(files) {
+    if (files.length === 1) {
+      handleFileUpload(files[0]);
+    } else if (files.length > 1) {
+      handleGalleryUpload(files);
+    }
+  }
+
+  async function handleGalleryUpload(files) {
+    const names = [];
+    const failures = [];
+
+    busy();
+    // one at a time, so a big drop doesn't have the server decoding it all at once
+    for (const file of files) {
+      try {
+        const response = await fetch("/upload", uploadOptions(file));
+        if (!response.ok) {
+          throw new Error((await response.text()).trim().toLowerCase());
+        }
+        const { url } = await response.json();
+        names.push(url.split("/").pop());
+      } catch (error) {
+        failures.push(`${file.name}: ${error.message}`);
+      }
+    }
+    ready();
+
+    if (names.length === 0) {
+      handleError(failures.join(", "));
+      return;
+    }
+    if (failures.length > 0) {
+      alert(`skipped:\n${failures.join("\n")}`);
+    }
+    window.location.href = `/g/${names.join(",")}`;
   }
 
   async function handleURLUpload(url) {
