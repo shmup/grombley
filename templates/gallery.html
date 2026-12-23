@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gallery</title>
+
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+
+      body {
+        display: grid;
+        grid-template-columns: repeat(
+          auto-fill,
+          minmax(clamp(150px, 20vw, 300px), 1fr)
+        );
+        gap: 2px;
+        margin: 0;
+      }
+
+      img,
+      video {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1;
+        object-fit: cover;
+      }
+    </style>
+  </head>
+  <body>
+    {{- range .}}
+    <a href="{{.URL}}">
+      {{- if .IsVideo}}<video src="{{.URL}}" preload="metadata" muted></video>
+      {{- else}}<img src="/t/{{.Name}}" alt="{{.Name}}" loading="lazy" />
+      {{- end}}</a>
+    {{- end}}
+  </body>
+</html>
